@@ -161,10 +161,17 @@ if IS_WIN:
                 chain = _hwnd_chain(x, y)
             except Exception:
                 chain = []
-        if len(chain) == 1 and root:
+        if chain and root:
             # Cửa sổ không có phần tử con (vd. cmd.exe): thêm vùng nội dung, bỏ thanh tiêu đề.
             client = _client_rect(root)
-            if client and client != chain[0] and client[0] <= x < client[2] and client[1] <= y < client[3]:
+            c0 = chain[0]
+            if (
+                client
+                and client != c0
+                and client[0] <= x < client[2]
+                and client[1] <= y < client[3]
+                and c0[0] <= client[0] and c0[1] <= client[1] and c0[2] >= client[2] and c0[3] >= client[3]
+            ):
                 chain.insert(0, client)
         return nest_chain(chain)
 
