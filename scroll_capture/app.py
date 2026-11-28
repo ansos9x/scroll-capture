@@ -214,9 +214,15 @@ class MainWindow(QMainWindow):
         self.raise_()
         if rect:
             region = tuple(int(v) for v in rect)
-            if region != self.region:
-                self.stitcher.reset()
-                self._update_preview()
+            if region != self.region and self.stitcher.height:
+                answer = QMessageBox.question(
+                    self, "Vùng mới", "Chọn vùng mới sẽ xóa ảnh đang ghép chưa lưu. Tiếp tục?"
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    region = self.region
+                else:
+                    self.stitcher.reset()
+                    self._update_preview()
             self.region = region
         if self.region:
             self.border.show_for(self.region, "#3c8cff")
