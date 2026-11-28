@@ -45,10 +45,12 @@ def estimate_shift(prev: np.ndarray, new: np.ndarray) -> int | None:
     h = prev.shape[0]
     fa, fb = _features(prev), _features(new)
     info = _info_rows(prev)
+    edges = None
     if info.sum() < MIN_INFO_ROWS:
         # Nội dung chỉ gồm các dải ngang đồng màu: dùng các hàng đổi màu theo chiều dọc.
         rows = prev.astype(np.int16)
-        edges = np.abs(rows[1:] - rows[:-1]).max(axis=1) > 12
+        edges = np.zeros(h, bool)
+        edges[1:] = np.abs(rows[1:] - rows[:-1]).max(axis=1) > 12
         if edges.sum() < MIN_INFO_ROWS:
             return 0
         info = np.ones(h, bool)
@@ -63,6 +65,8 @@ def estimate_shift(prev: np.ndarray, new: np.ndarray) -> int | None:
         total = int(inf.sum())
         if total < MIN_INFO_ROWS:
             continue
+        if edges is not None and edges[sa].sum() < MIN_INFO_ROWS:
+            continue  # phần chồng lấp phẳng màu thì không đủ để xác định
         match = (np.abs(fa[sa] - fb[sb]) < FEATURE_TOL).sum(axis=1) >= need
         matched = int((match & inf).sum())
         if matched >= FEATURE_MATCH_RATIO * total:
