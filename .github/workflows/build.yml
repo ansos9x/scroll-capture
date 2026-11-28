@@ -23,6 +23,14 @@ jobs:
         run: pip install -r requirements.txt pytest pyinstaller==6.11.1
       - name: Tests
         run: python -m pytest -q
+      - name: Self-test from source
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          python main.py --selftest selftest-src.txt
+          Get-Content selftest-src.txt
+          if (-not (Select-String -Path selftest-src.txt -Pattern "^OK   stitch" -Quiet)) { exit 1 }
+          exit 0
       - name: Build exe
         run: >
           pyinstaller --noconfirm --onefile --windowed --name ScrollCapture
