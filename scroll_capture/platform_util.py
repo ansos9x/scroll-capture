@@ -1,0 +1,218 @@
+"""Các phần phụ thuộc hệ điều hành: nhận diện cửa sổ, gửi lệnh cuộn, phím tắt."""
+from __future__ import annotations
+
+import ctypes
+import os
+import shutil
+import subprocess
+import sys
+
+IS_WIN = sys.platform == "win32"
+Rect = tuple[int, int, int, int]  # left, top, right, bottom (pixel vật lý)
+
+if IS_WIN:
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    dwmapi = ctypes.WinDLL("dwmapi")
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    _LONG_PTR = ctypes.c_ssize_t
+    user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowLongPtrW.restype = _LONG_PTR
+    user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, _LONG_PTR]
+    user32.SetWindowLongPtrW.restype = _LONG_PTR
+    user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+    user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+    dwmapi.DwmGetWindowAttribute.argtypes = [
+        wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+    ]
+
+    GWL_EXSTYLE = -20
+    WS_EX_TRANSPARENT = 0x20
+    WS_EX_LAYERED = 0x80000
+    WS_EX_TOOLWINDOW = 0x80
+    GA_PARENT, GA_ROOT = 1, 2
+    DWMWA_EXTENDED_FRAME_BOUNDS = 9
+    DWMWA_CLOAKED = 14
+    MOUSEEVENTF_WHEEL = 0x0800
+    WM_HOTKEY = 0x0312
+    MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x2, 0x4, 0x4000
+
+    def _pid_of(hwnd) -> int:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value
+
+    def _window_rect(hwnd, top_level: bool) -> Rect | None:
+        r = wintypes.RECT()
+        if top_level:
+            hr = dwmapi.DwmGetWindowAttribute(
+                hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(r), ctypes.sizeof(r)
+            )
+            if hr == 0 and r.right > r.left:
+                return (r.left, r.top, r.right, r.bottom)
+        if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            return None
+        return (r.left, r.top, r.right, r.bottom)
+
+    def list_top_windows() -> list[Rect]:
+        """Các cửa sổ đang hiển thị theo thứ tự z (trên cùng trước), bỏ qua tiến trình này."""
+        out: list[Rect] = []
+        me = os.getpid()
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def cb(hwnd, _):
+            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                return True
+            if _pid_of(hwnd) == me:
+                return True
+            cloaked = wintypes.DWORD()
+            dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
+            if cloaked.value:
+                return True
+            r = _window_rect(hwnd, True)
+            if r and r[2] - r[0] > 1 and r[3] - r[1] > 1:
+                out.append(r)
+            return True
+
+        user32.EnumWindows(cb, 0)
+        return out
+
+    def set_click_through(hwnd: int, on: bool) -> None:
+        style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        new = style | WS_EX_TRANSPARENT | WS_EX_LAYERED if on else style & ~WS_EX_TRANSPARENT
+        if new != style:
+            user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new)
+
+    def exclude_from_capture(hwnd: int) -> None:
+        user32.SetWindowDisplayAffinity(hwnd, 0x11)  # WDA_EXCLUDEFROMCAPTURE
+
+    def _uia_chain(x: int, y: int) -> list[Rect]:
+        import uiautomation as auto
+
+        ctrl = auto.ControlFromPoint(x, y)
+        chain: list[Rect] = []
+        me = os.getpid()
+        depth = 0
+        while ctrl is not None and depth < 40:
+            if depth == 0 and ctrl.ProcessId == me:
+                return []
+            r = ctrl.BoundingRectangle
+            chain.append((r.left, r.top, r.right, r.bottom))
+            ctrl = ctrl.GetParentControl()
+            depth += 1
+        return chain
+
+    def _hwnd_chain(x: int, y: int) -> list[Rect]:
+        hwnd = user32.WindowFromPoint(wintypes.POINT(x, y))
+        if not hwnd or _pid_of(hwnd) == os.getpid():
+            return []
+        root = user32.GetAncestor(hwnd, GA_ROOT)
+        chain: list[Rect] = []
+        while hwnd:
+            r = _window_rect(hwnd, hwnd == root)
+            if r:
+                chain.append(r)
+            if hwnd == root:
+                break
+            hwnd = user32.GetAncestor(hwnd, GA_PARENT)
+        return chain
+
+    def element_chain_at(x: int, y: int) -> list[Rect]:
+        """Khung của phần tử dưới điểm (x, y), từ nhỏ nhất đến cửa sổ ngoài cùng."""
+        chain: list[Rect] = []
+        try:
+            chain = _uia_chain(x, y)
+        except Exception:
+            chain = []
+        if not chain:
+            try:
+                chain = _hwnd_chain(x, y)
+            except Exception:
+                chain = []
+        return chain
+
+    def send_wheel(notches: int) -> None:
+        user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, ctypes.c_uint32(notches * 120 & 0xFFFFFFFF), 0)
+
+    def move_cursor(x: int, y: int) -> None:
+        user32.SetCursorPos(x, y)
+
+    def cursor_pos() -> tuple[int, int]:
+        pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        return pt.x, pt.y
+
+    def register_hotkeys(keys: dict[int, str]) -> list[int]:
+        """keys: id -> chữ cái; đăng ký Ctrl+Shift+<chữ>. Trả về các id thất bại."""
+        failed = []
+        for hid, letter in keys.items():
+            if not user32.RegisterHotKey(None, hid, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, ord(letter)):
+                failed.append(hid)
+        return failed
+
+    def unregister_hotkeys(ids) -> None:
+        for hid in ids:
+            user32.UnregisterHotKey(None, hid)
+
+    def hotkey_id_from_msg(message) -> int | None:
+        msg = wintypes.MSG.from_address(int(message))
+        return int(msg.wParam) if msg.message == WM_HOTKEY else None
+
+else:
+
+    def list_top_windows() -> list[Rect]:
+        return []
+
+    def set_click_through(hwnd: int, on: bool) -> None:
+        pass
+
+    def exclude_from_capture(hwnd: int) -> None:
+        pass
+
+    def element_chain_at(x: int, y: int) -> list[Rect]:
+        return []
+
+    def send_wheel(notches: int) -> None:
+        if shutil.which("xdotool"):
+            button = "5" if notches < 0 else "4"
+            subprocess.run(["xdotool", "click", "--repeat", str(abs(notches)), button], check=False)
+
+    def move_cursor(x: int, y: int) -> None:
+        if shutil.which("xdotool"):
+            subprocess.run(["xdotool", "mousemove", str(x), str(y)], check=False)
+
+    def cursor_pos() -> tuple[int, int]:
+        from PySide6.QtGui import QCursor
+
+        p = QCursor.pos()
+        return p.x(), p.y()
+
+    def register_hotkeys(keys: dict[int, str]) -> list[int]:
+        return list(keys)
+
+    def unregister_hotkeys(ids) -> None:
+        pass
+
+    def hotkey_id_from_msg(message) -> int | None:
+        return None
+
+
+def new_screen_grabber():
+    import mss
+
+    factory = getattr(mss, "MSS", None) or mss.mss
+    try:
+        return factory()
+    except Exception:
+        if IS_WIN:
+            raise
+        return factory(backend="xlib")
