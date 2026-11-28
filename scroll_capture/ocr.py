@@ -134,7 +134,7 @@ def merge_passes(passes: list[list[tuple[float, float, str]]]) -> list[str]:
             i = min(range(len(ys)), key=lambda j: abs(ys[j] - cy)) if ys else None
             if i is not None:
                 gaps = [abs(ys[j] - ys[i]) for j in (i - 1, i + 1) if 0 <= j < len(ys)]
-                limit = 0.45 * min(gaps) if gaps else max(h, base[i][1])
+                limit = 0.5 * min(gaps) if gaps else max(h, base[i][1])
                 off = abs(ys[i] - cy)
                 if off < limit and (i not in taken or off < taken[i][0]):
                     if i in taken:
