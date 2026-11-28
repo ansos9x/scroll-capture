@@ -187,7 +187,7 @@ class RegionSelector(QWidget):
         if ov is None or pt == self._last_pt or any(o.press is not None for o in self.overlays):
             return
         self._last_pt = pt
-        if self.current and self.chain and self._inside(self.chain[0], pt) and self.active is ov:
+        if self.current and len(self.chain) > 1 and self._inside(self.chain[0], pt) and self.active is ov:
             return  # vẫn nằm trong phần tử nhỏ nhất đã dò
         for o in self.overlays:
             pu.set_click_through(int(o.winId()), True)
