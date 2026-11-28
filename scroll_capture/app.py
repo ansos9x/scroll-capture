@@ -336,6 +336,10 @@ class MainWindow(QMainWindow):
             if self.auto_same >= AUTO_END_REPEATS:
                 self.stop("Đã cuộn tới cuối.")
                 return
+        l, t, r, b = self.region
+        cx, cy = pu.cursor_pos()
+        if not (l <= cx < r and t <= cy < b):
+            pu.move_cursor((l + r) // 2, (t + b) // 2)
         pu.send_wheel(-self.auto_notches)
         self.auto_waiting = True
         self.unstable_since = now
