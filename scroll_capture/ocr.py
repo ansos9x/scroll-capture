@@ -80,7 +80,9 @@ def group_words(words: list[tuple[float, float, float, float, str]]) -> list[str
         for x, w, text in items:
             if end is not None:
                 gap = (x - end) / row_w  # theo cỡ chữ của chính dòng này
-                line += " " * (0 if gap < 0.3 else max(1, round(gap)))
+                # Chỉ nối liền khi ranh giới là ký hiệu (vd. "payload" + "=12"); hai từ chữ luôn cách nhau.
+                symbol = not (line[-1].isalnum() and text[0].isalnum())
+                line += " " * (0 if gap < 0.3 and symbol else max(1, round(gap)))
             line += _fix_token(text)
             end = x + w
         out.append(line)
