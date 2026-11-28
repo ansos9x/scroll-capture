@@ -103,7 +103,7 @@ def group_rows(words: list[tuple[float, float, float, float, str]]) -> list[tupl
 
 
 def _shape(token: str) -> str:
-    return re.sub(r"[^\W\d_]+", "a", re.sub(r"\d+", "d", token))
+    return re.sub(r"\d+", "0", re.sub(r"[^\W\d_]+", "a", token))
 
 
 def merge_passes(passes: list[list[tuple[float, float, str]]]) -> list[str]:
