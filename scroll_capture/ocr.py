@@ -75,10 +75,11 @@ def group_words(words: list[tuple[float, float, float, float, str]]) -> list[str
     for _, _, items in rows:
         items.sort()
         line = " " * max(0, round((items[0][0] - left) / char_w))
+        row_w = float(np.median([w / len(t) for _, w, t in items])) or char_w
         end = None
         for x, w, text in items:
             if end is not None:
-                gap = (x - end) / char_w
+                gap = (x - end) / row_w  # theo cỡ chữ của chính dòng này
                 line += " " * (0 if gap < 0.3 else max(1, round(gap)))
             line += _fix_token(text)
             end = x + w
