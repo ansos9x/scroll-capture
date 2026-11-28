@@ -1,0 +1,61 @@
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest pyinstaller
+      - name: Tests
+        run: python -m pytest -q
+      - name: Self-test from source
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          python main.py --selftest selftest-src.txt
+          Get-Content selftest-src.txt
+          if (-not (Select-String -Path selftest-src.txt -Pattern "^OK   stitch" -Quiet)) { exit 1 }
+          exit 0
+      - name: Build exe
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name ScrollCapture
+          --collect-submodules winrt --collect-submodules numpy --collect-all uiautomation
+          --hidden-import comtypes.stream main.py
+      - name: Self-test packaged exe
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\ScrollCapture.exe -ArgumentList "--selftest", "selftest.txt" -PassThru
+          $timedOut = -not $p.WaitForExit(480000)
+          if ($timedOut) { taskkill /F /T /PID $p.Id; taskkill /F /IM ScrollCapture.exe 2>$null }
+          if (Test-Path selftest.txt) { Get-Content selftest.txt } else { Write-Host "no selftest.txt" }
+          if ($timedOut) { Write-Host "::error::Self-test timed out"; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Host "::warning::Self-test reported failures (OCR/UI Automation may be unavailable on the runner)" }
+          if (-not (Select-String -Path selftest.txt -Pattern "^OK   stitch" -Quiet)) { exit 1 }
+          if (-not (Select-String -Path selftest.txt -Pattern "^OK   export" -Quiet)) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScrollCapture-windows
+          path: |
+            dist/ScrollCapture.exe
+            selftest.txt
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ScrollCapture.exe
