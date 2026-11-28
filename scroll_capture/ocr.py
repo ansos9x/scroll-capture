@@ -122,25 +122,26 @@ def merge_passes(passes: list[list[tuple[float, float, str]]]) -> list[str]:
         # Chia cho tổng số dòng: cột chỉ có ở vài dòng (từ bị tách thừa) không được cộng điểm cao.
         return sum(freq[i, _shape(t)] / lines for i, t in enumerate(line.split()))
 
-    tagged = sorted((cy, h, n, line) for n, rows in enumerate(passes) for cy, h, line in rows)
-    out = []
-    group: list[tuple[float, float, int, str]] = []
-    for item in tagged + [None]:
-        same = (
-            item is not None
-            and group
-            and item[0] - group[0][0] < 0.5 * min(item[1], group[0][1])
-            and all(item[2] != g[2] for g in group)
-        )
-        if group and not same:
-            best = max(group, key=lambda g: (round(score(g[3]), 6), -g[2]))
-            # Dòng chỉ một lần đọc thấy mà các lần khác bỏ qua thường là nhiễu, trừ khi là lần đọc chính.
-            if len(group) > 1 or best[2] == 0 or len(passes) == 2:
-                out.append(best[3])
-            group = []
-        if item is not None:
-            group.append(item)
-    return out
+    # Ghép theo dòng của lần đọc đầu: dòng của lần khác thuộc về dòng gần nhất nếu lệch chưa tới
+    # nửa khoảng cách dòng (khung chữ OCR trả về lệch nhau vài điểm ảnh giữa các tỉ lệ phóng).
+    base = sorted(passes[0])
+    ys = [cy for cy, _, _ in base]
+    groups = [[(0, line)] for _, _, line in base]
+    extra: list[tuple[float, str]] = []
+    for n, rows in enumerate(passes[1:], 1):
+        for cy, h, line in rows:
+            i = min(range(len(ys)), key=lambda j: abs(ys[j] - cy)) if ys else None
+            if i is not None:
+                gaps = [abs(ys[j] - ys[i]) for j in (i - 1, i + 1) if 0 <= j < len(ys)]
+                limit = 0.45 * min(gaps) if gaps else max(h, base[i][1])
+                if abs(ys[i] - cy) < limit and all(m != n for m, _ in groups[i]):
+                    groups[i].append((n, line))
+                    continue
+            extra.append((cy, line))  # dòng mà lần đọc đầu bỏ sót
+    picked = [
+        (cy, max(group, key=lambda g: (round(score(g[1]), 6), -g[0]))[1]) for cy, group in zip(ys, groups)
+    ]
+    return [line for _, line in sorted(picked + extra, key=lambda t: t[0])]
 
 
 async def _run(img_bgr: np.ndarray, progress, scale=DEFAULT_SCALES, invert=None, lang=None) -> str:

@@ -235,10 +235,11 @@ if IS_WIN:
             and client[1] <= y < client[3]
             and c0[0] <= client[0] and c0[1] <= client[1] and c0[2] >= client[2] and c0[3] >= client[3]
         ):
+            # Vùng cuộn được chính là khung cửa sổ (cmd.exe): vùng cần chụp là phần nội dung,
+            # không gồm thanh tiêu đề.
+            if scrollable is not None:
+                scrollable = 0 if chain[scrollable] == c0 else scrollable + 1
             chain.insert(0, client)
-            # Cửa sổ tự báo cuộn được (cmd.exe): vùng cần chụp là phần nội dung, không gồm thanh tiêu đề.
-            if scrollable:
-                scrollable += 1
         return nest_chain(chain, scrollable)
 
     def element_chain_at(x: int, y: int) -> list[Rect]:

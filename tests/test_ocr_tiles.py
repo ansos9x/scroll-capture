@@ -49,3 +49,13 @@ def test_merge_passes_picks_line_matching_column_shape():
     b[5] = (121.0, 12.0, "LINE eøe6 value--6")
     assert merge_passes([a, b]) == [line for _, _, line in good]
     assert merge_passes([a]) == [line for _, _, line in a]
+
+
+def test_merge_passes_matches_rows_despite_offset():
+    from scroll_capture.ocr import merge_passes
+
+    a = [(61.0 * i, 6.0, f"ROW {i:03d} item #{i}") for i in range(10)]
+    b = [(cy + 9, h, " " + line) for cy, h, line in a]
+    assert merge_passes([a, b]) == [line for _, _, line in a]
+    extra = b + [(700.0, 6.0, "END")]
+    assert merge_passes([a, extra])[-1] == "END"
