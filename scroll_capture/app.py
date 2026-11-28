@@ -322,7 +322,7 @@ class MainWindow(QMainWindow):
         if self.mode != "auto":
             return
         if self.auto_waiting:
-            if status == "same":
+            if self.last_added == 0:  # "same" hoặc chỉ đổi tại chỗ (animation)
                 self.auto_same += 1
             else:
                 self.auto_same = 0
