@@ -213,7 +213,11 @@ class MainWindow(QMainWindow):
         self.show()
         self.raise_()
         if rect:
-            self.region = tuple(int(v) for v in rect)
+            region = tuple(int(v) for v in rect)
+            if region != self.region:
+                self.stitcher.reset()
+                self._update_preview()
+            self.region = region
         if self.region:
             self.border.show_for(self.region, "#3c8cff")
         self._refresh()
