@@ -123,3 +123,16 @@ def test_split_and_export(tmp_path):
     assert (tmp_path / "a.pdf").read_bytes().startswith(b"%PDF")
     save_png(page, str(tmp_path / "a.png"))
     assert np.array_equal(cv2.imread(str(tmp_path / "a.png")), page)
+
+
+def test_horizontal_bands_scroll():
+    rng = np.random.default_rng(3)
+    page = np.zeros((3000, 400, 3), np.uint8)
+    y = 0
+    while y < 3000:
+        step = int(rng.integers(8, 40))
+        page[y : y + step] = rng.integers(0, 255, 3)
+        y += step
+    s, statuses = run(page, [0, 150, 420, 700], scrollbar=False)
+    assert "gap" not in statuses
+    assert np.array_equal(s.image(), page[:1200])

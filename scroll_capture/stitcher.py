@@ -46,7 +46,12 @@ def estimate_shift(prev: np.ndarray, new: np.ndarray) -> int | None:
     fa, fb = _features(prev), _features(new)
     info = _info_rows(prev)
     if info.sum() < MIN_INFO_ROWS:
-        return 0
+        # Nội dung chỉ gồm các dải ngang đồng màu: dùng các hàng đổi màu theo chiều dọc.
+        rows = prev.astype(np.int16)
+        edges = np.abs(rows[1:] - rows[:-1]).max(axis=1) > 12
+        if edges.sum() < MIN_INFO_ROWS:
+            return 0
+        info = np.ones(h, bool)
     need = FEATURE_BINS - 2
     candidates = []
     for d in range(-(h - 1), h):
