@@ -302,7 +302,10 @@ class MainWindow(QMainWindow):
         if not stable:
             self.last_seen = frame
         if self.mode == "follow":
-            if stable:
+            if self.last_done is None and not self.was_minimized_by_app:
+                # Console đang chạy: lấy ngay khung đầu, không chờ đứng yên.
+                self._process(frame)
+            elif stable:
                 self.unstable_since = now
                 if self.last_done is None or not np.array_equal(frame, self.last_done):
                     self._process(frame)
