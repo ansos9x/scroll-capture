@@ -53,6 +53,11 @@ def _fix_token(text: str) -> str:
     return _ZERO_AFTER.sub("0", text)
 
 
+def _no_space(a: str, b: str) -> bool:
+    """Chữ Hán và kana viết liền; Hangul và chữ Latin toàn chiều rộng vẫn cách từ bằng khoảng trắng."""
+    return any("\u2e80" <= c <= "\u9fff" and not "\u3130" <= c <= "\u318f" for c in (a, b))
+
+
 def group_words(words: list[tuple[float, float, float, float, str]]) -> list[str]:
     """Gom các từ (x, y, w, h, text) cùng hàng ngang thành một dòng, giữ khoảng trắng theo vị trí."""
     words = [w for w in words if w[4]]
@@ -82,7 +87,7 @@ def group_words(words: list[tuple[float, float, float, float, str]]) -> list[str
                 gap = (x - end) / row_w  # theo cỡ chữ của chính dòng này
                 # Chỉ nối liền khi ranh giới là ký hiệu (vd. "payload" + "=12"); hai từ chữ luôn cách nhau.
                 # Chữ CJK không dùng khoảng trắng giữa các từ nên cũng được nối liền.
-                symbol = not (line[-1].isalnum() and text[0].isalnum()) or max(line[-1], text[0]) >= "\u2e80"
+                symbol = not (line[-1].isalnum() and text[0].isalnum()) or _no_space(line[-1], text[0])
                 line += " " * (0 if gap < 0.3 and symbol else max(1, round(gap)))
             line += _fix_token(text)
             end = x + w
