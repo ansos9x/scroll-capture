@@ -29,10 +29,12 @@ jobs:
           --collect-submodules winrt --collect-all uiautomation
           --hidden-import comtypes.stream main.py
       - name: Self-test packaged exe
+        timeout-minutes: 12
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist\ScrollCapture.exe -ArgumentList "--selftest", "selftest.txt" -Wait -PassThru
-          Get-Content selftest.txt
+          $p = Start-Process -FilePath dist\ScrollCapture.exe -ArgumentList "--selftest", "selftest.txt" -PassThru
+          if (-not $p.WaitForExit(480000)) { Write-Host "::warning::Self-test timed out"; Stop-Process -Id $p.Id -Force }
+          if (Test-Path selftest.txt) { Get-Content selftest.txt } else { Write-Host "no selftest.txt"; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Host "::warning::Self-test reported failures (OCR/UI Automation may be unavailable on the runner)" }
           if (-not (Select-String -Path selftest.txt -Pattern "^OK   stitch" -Quiet)) { exit 1 }
           if (-not (Select-String -Path selftest.txt -Pattern "^OK   export" -Quiet)) { exit 1 }

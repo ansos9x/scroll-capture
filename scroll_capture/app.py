@@ -453,11 +453,22 @@ def selftest(out_path: str) -> int:
 
     def step(name, fn):
         nonlocal ok
-        try:
-            lines.append(f"OK   {name}: {fn()}")
-        except Exception:
-            ok = False
-            lines.append(f"FAIL {name}: {traceback.format_exc()}")
+        result = []
+
+        def work():
+            try:
+                result.append(f"OK   {name}: {fn()}")
+            except Exception:
+                result.append(f"FAIL {name}: {traceback.format_exc()}")
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(60)
+        line = result[0] if result else f"FAIL {name}: quá 60 giây không phản hồi"
+        ok = ok and line.startswith("OK")
+        lines.append(line)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
 
     page = np.full((1500, 900, 3), 255, np.uint8)
     for i in range(60):
@@ -491,9 +502,7 @@ def selftest(out_path: str) -> int:
     step("screen grab", grab)
     step("top windows", lambda: len(pu.list_top_windows()))
     step("element chain", lambda: pu.element_chain_at(200, 200)[:3])
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    return 0 if ok else 1
+    os._exit(0 if ok else 1)  # không chờ luồng bị treo
 
 
 def main() -> int:
