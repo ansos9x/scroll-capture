@@ -129,15 +129,21 @@ def merge_passes(passes: list[list[tuple[float, float, str]]]) -> list[str]:
     groups = [[(0, line)] for _, _, line in base]
     extra: list[tuple[float, str]] = []
     for n, rows in enumerate(passes[1:], 1):
+        taken: dict[int, tuple[float, float, str]] = {}  # dòng gốc -> (độ lệch, tâm y, dòng) gần nhất
         for cy, h, line in rows:
             i = min(range(len(ys)), key=lambda j: abs(ys[j] - cy)) if ys else None
             if i is not None:
                 gaps = [abs(ys[j] - ys[i]) for j in (i - 1, i + 1) if 0 <= j < len(ys)]
                 limit = 0.45 * min(gaps) if gaps else max(h, base[i][1])
-                if abs(ys[i] - cy) < limit and all(m != n for m, _ in groups[i]):
-                    groups[i].append((n, line))
+                off = abs(ys[i] - cy)
+                if off < limit and (i not in taken or off < taken[i][0]):
+                    if i in taken:
+                        extra.append(taken[i][1:])
+                    taken[i] = (off, cy, line)
                     continue
             extra.append((cy, line))  # dòng mà lần đọc đầu bỏ sót
+        for i, (_, _, line) in taken.items():
+            groups[i].append((n, line))
     picked = [
         (cy, max(group, key=lambda g: (round(score(g[1]), 6), -g[0]))[1]) for cy, group in zip(ys, groups)
     ]

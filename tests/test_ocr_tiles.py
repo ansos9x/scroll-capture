@@ -59,3 +59,12 @@ def test_merge_passes_matches_rows_despite_offset():
     assert merge_passes([a, b]) == [line for _, _, line in a]
     extra = b + [(700.0, 6.0, "END")]
     assert merge_passes([a, extra])[-1] == "END"
+
+
+def test_merge_passes_keeps_row_missed_by_first_pass():
+    from scroll_capture.ocr import merge_passes
+
+    full = [(20.0 * i, 12.0, f"ROW {i:03d} item") for i in range(8)]
+    first = [r for r in full if r[0] != 60.0]
+    second = [(cy + 8, h, line) for cy, h, line in full]
+    assert merge_passes([first, second]) == [line for _, _, line in full]
