@@ -51,7 +51,7 @@ async def _run(img_bgr: np.ndarray, progress) -> str:
         bgra = cv2.cvtColor(tile, cv2.COLOR_BGR2BGRA)
         writer = DataWriter()
         writer.write_bytes(bgra.tobytes())
-        bitmap = SoftwareBitmap.create_copy_from_buffer(
+        bitmap = SoftwareBitmap.create_copy_with_alpha_from_buffer(
             writer.detach_buffer(),
             BitmapPixelFormat.BGRA8,
             bgra.shape[1],
