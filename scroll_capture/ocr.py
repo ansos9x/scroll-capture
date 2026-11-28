@@ -112,15 +112,15 @@ def merge_passes(passes: list[list[tuple[float, float, str]]]) -> list[str]:
     if len(passes) == 1:
         return [line for _, _, line in passes[0]]
     freq: dict[tuple[int, str], int] = {}
-    total: dict[int, int] = {}
+    lines = sum(len(rows) for rows in passes) or 1
     for rows in passes:
         for _, _, line in rows:
             for i, token in enumerate(line.split()):
                 freq[i, _shape(token)] = freq.get((i, _shape(token)), 0) + 1
-                total[i] = total.get(i, 0) + 1
 
     def score(line: str) -> float:
-        return sum(freq[i, _shape(t)] / total[i] for i, t in enumerate(line.split()))
+        # Chia cho tổng số dòng: cột chỉ có ở vài dòng (từ bị tách thừa) không được cộng điểm cao.
+        return sum(freq[i, _shape(t)] / lines for i, t in enumerate(line.split()))
 
     tagged = sorted((cy, h, n, line) for n, rows in enumerate(passes) for cy, h, line in rows)
     out = []
