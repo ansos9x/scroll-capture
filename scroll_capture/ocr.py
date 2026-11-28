@@ -17,7 +17,7 @@ class OcrUnavailable(RuntimeError):
 
 DEFAULT_SCALE = 2.0
 # Mỗi tỉ lệ phóng đọc sai ở những chỗ khác nhau; đọc hai lần rồi chọn từng dòng.
-DEFAULT_SCALES = (2.0, 3.0)
+DEFAULT_SCALES = (3.0, 2.0)
 
 
 def _prepare(img_bgr: np.ndarray, invert: bool | None) -> np.ndarray:
