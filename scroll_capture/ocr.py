@@ -45,11 +45,11 @@ def group_words(words: list[tuple[float, float, float, float, str]]) -> list[str
     rows: list[list] = []  # [tâm y, chiều cao, [(x, text)]]
     for x, y, w, h, text in sorted(words, key=lambda t: t[1] + t[3] / 2):
         cy = y + h / 2
-        if rows and abs(cy - rows[-1][0]) < 0.5 * max(h, rows[-1][1]):
+        if rows and abs(cy - rows[-1][0]) < 0.5 * min(h, rows[-1][1]):
             row = rows[-1]
             n = len(row[2])
             row[0] = (row[0] * n + cy) / (n + 1)
-            row[1] = max(row[1], h)
+            row[1] = min(row[1], h)
             row[2].append((x, text))
         else:
             rows.append([cy, h, [(x, text)]])
