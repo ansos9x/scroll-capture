@@ -372,8 +372,14 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
-        if not os.path.splitext(path)[1]:
+        if not path.lower().endswith((".png", ".pdf")):
             path += ".pdf" if "pdf" in chosen.lower() else ".png"
+            if os.path.exists(path):
+                answer = QMessageBox.question(
+                    self, "Ghi đè file?", f"{path} đã tồn tại. Ghi đè?"
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
         try:
             self._refresh(self.save_to(path))
         except Exception as exc:
