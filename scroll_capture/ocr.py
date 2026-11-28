@@ -164,26 +164,28 @@ async def _run(img_bgr: np.ndarray, progress, scale=DEFAULT_SCALES, invert=None,
     # Ảnh quá rộng bị giới hạn tỉ lệ phóng: các lần đọc trùng nhau thì chỉ đọc một lần.
     scales = tuple(dict.fromkeys(min(float(k), max_dim / img_bgr.shape[1]) for k in scales))
     prepared = _prepare(img_bgr, invert)
-    jobs = [(n, tile) for n, k in enumerate(scales) for tile in _tiles(prepared, max_dim, k)]
     words: list[list] = [[] for _ in scales]
-    for i, (n, (tile, y0, k)) in enumerate(jobs):
-        bgra = cv2.cvtColor(tile, cv2.COLOR_BGR2BGRA)
-        writer = DataWriter()
-        writer.write_bytes(bgra.tobytes())
-        bitmap = SoftwareBitmap.create_copy_with_alpha_from_buffer(
-            writer.detach_buffer(),
-            BitmapPixelFormat.BGRA8,
-            bgra.shape[1],
-            bgra.shape[0],
-            BitmapAlphaMode.IGNORE,
-        )
-        result = await engine.recognize_async(bitmap)
-        for line in result.lines:
-            for word in line.words:
-                r = word.bounding_rect
-                words[n].append((r.x / k, y0 + r.y / k, r.width / k, r.height / k, word.text))
-        if progress:
-            progress(i + 1, len(jobs))
+    for n, k in enumerate(scales):
+        # Chỉ giữ các phần đã phóng của một lần đọc trong bộ nhớ.
+        tiles = _tiles(prepared, max_dim, k)
+        for i, (tile, y0, k) in enumerate(tiles):
+            bgra = cv2.cvtColor(tile, cv2.COLOR_BGR2BGRA)
+            writer = DataWriter()
+            writer.write_bytes(bgra.tobytes())
+            bitmap = SoftwareBitmap.create_copy_with_alpha_from_buffer(
+                writer.detach_buffer(),
+                BitmapPixelFormat.BGRA8,
+                bgra.shape[1],
+                bgra.shape[0],
+                BitmapAlphaMode.IGNORE,
+            )
+            result = await engine.recognize_async(bitmap)
+            for line in result.lines:
+                for word in line.words:
+                    r = word.bounding_rect
+                    words[n].append((r.x / k, y0 + r.y / k, r.width / k, r.height / k, word.text))
+            if progress:
+                progress(n * len(tiles) + i + 1, len(scales) * len(tiles))
     return "\n".join(merge_passes([group_rows(w) for w in words]))
 
 
