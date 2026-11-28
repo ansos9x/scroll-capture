@@ -35,7 +35,7 @@ _DIGIT_FIX = str.maketrans({"Ø": "0", "O": "0", "I": "1", "l": "1"})
 
 def _fix_token(text: str) -> str:
     """Số 0 có gạch chéo của font console hay bị đọc thành Ø."""
-    if "Ø" in text and all(c.isdigit() or c in "ØOIl" for c in text):
+    if text.count("Ø") >= 2 and all(c.isdigit() or c in "ØOIl" for c in text):
         return text.translate(_DIGIT_FIX)
     return text
 
