@@ -187,6 +187,10 @@ class RegionSelector(QWidget):
         return None, None
 
     def _probe(self) -> None:
+        # Esc vẫn hủy được khi một cửa sổ khác vừa chiếm tiêu điểm bàn phím.
+        if pu.key_down(0x1B):
+            self.finish(None)
+            return
         ov, pt = self._overlay_at_cursor()
         if ov is None or any(o.press is not None for o in self.overlays):
             return

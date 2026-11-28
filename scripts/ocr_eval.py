@@ -21,7 +21,9 @@ def main() -> None:
     img = cv2.imread(sys.argv[1])
     expected = [line for line in open(sys.argv[2], encoding="utf-8").read().splitlines() if line.strip()]
     print(f"{sys.argv[1]}: {img.shape[1]}x{img.shape[0]}, {len(expected)} expected lines")
-    for scale, invert, lang in itertools.product((1.0, 1.5, 2.0, 3.0, 4.0), (None, False), (None, "en-US")):
+    for scale, invert, lang in itertools.product(
+        (2.0, 2.5, 3.0, (2.0, 3.0), (3.0, 2.0), (2.0, 2.5, 3.0), (2.0, 3.0, 4.0)), (None,), (None,)
+    ):
         try:
             text = ocr_image(img, scale=scale, invert=invert, lang=lang)
         except Exception as exc:  # noqa: BLE001
@@ -30,7 +32,7 @@ def main() -> None:
         exact, loose = score(text, expected)
         print(f"scale={scale} invert={'auto' if invert is None else 'off'} lang={lang or 'profile'}: "
               f"exact {exact}/{len(expected)}, ignoring spaces {loose}/{len(expected)}")
-        tag = f"{scale}_{'auto' if invert is None else 'off'}_{lang or 'profile'}"
+        tag = f"{str(scale).replace(", ", "+").strip("()")}_{'auto' if invert is None else 'off'}_{lang or 'profile'}"
         with open(f"{sys.argv[1]}.{tag}.txt", "w", encoding="utf-8") as f:
             f.write(text)
 

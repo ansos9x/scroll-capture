@@ -16,6 +16,8 @@ class OcrUnavailable(RuntimeError):
 
 
 DEFAULT_SCALE = 2.0
+# Mỗi tỉ lệ phóng đọc sai ở những chỗ khác nhau; đọc hai lần rồi chọn từng dòng.
+DEFAULT_SCALES = (2.0, 3.0)
 
 
 def _prepare(img_bgr: np.ndarray, invert: bool | None) -> np.ndarray:
@@ -60,6 +62,11 @@ def _no_space(a: str, b: str) -> bool:
 
 def group_words(words: list[tuple[float, float, float, float, str]]) -> list[str]:
     """Gom các từ (x, y, w, h, text) cùng hàng ngang thành một dòng, giữ khoảng trắng theo vị trí."""
+    return [line for _, _, line in group_rows(words)]
+
+
+def group_rows(words: list[tuple[float, float, float, float, str]]) -> list[tuple[float, float, str]]:
+    """Như group_words nhưng kèm vị trí: (tâm y, chiều cao, dòng)."""
     words = [w for w in words if w[4]]
     if not words:
         return []
@@ -77,7 +84,7 @@ def group_words(words: list[tuple[float, float, float, float, str]]) -> list[str
     char_w = float(np.median([w / len(t) for _, _, w, _, t in words])) or 1.0
     left = min(w[0] for w in words)
     out = []
-    for _, _, items in rows:
+    for cy, row_h, items in rows:
         items.sort()
         line = " " * max(0, round((items[0][0] - left) / char_w))
         row_w = float(np.median([w / len(t) for _, w, t in items])) or char_w
@@ -91,11 +98,52 @@ def group_words(words: list[tuple[float, float, float, float, str]]) -> list[str
                 line += " " * (0 if gap < 0.3 and symbol else max(1, round(gap)))
             line += _fix_token(text)
             end = x + w
-        out.append(line)
+        out.append((cy, row_h, line))
     return out
 
 
-async def _run(img_bgr: np.ndarray, progress, scale=DEFAULT_SCALE, invert=None, lang=None) -> str:
+def _shape(token: str) -> str:
+    return re.sub(r"[^\W\d_]+", "a", re.sub(r"\d+", "d", token))
+
+
+def merge_passes(passes: list[list[tuple[float, float, str]]]) -> list[str]:
+    """Ghép nhiều lần đọc của cùng một ảnh: với mỗi dòng, chọn bản có các từ giống dạng
+    (chữ/số/ký hiệu) của cùng cột ở những dòng khác nhất. Hòa thì lấy lần đọc đầu."""
+    if len(passes) == 1:
+        return [line for _, _, line in passes[0]]
+    freq: dict[tuple[int, str], int] = {}
+    total: dict[int, int] = {}
+    for rows in passes:
+        for _, _, line in rows:
+            for i, token in enumerate(line.split()):
+                freq[i, _shape(token)] = freq.get((i, _shape(token)), 0) + 1
+                total[i] = total.get(i, 0) + 1
+
+    def score(line: str) -> float:
+        return sum(freq[i, _shape(t)] / total[i] for i, t in enumerate(line.split()))
+
+    tagged = sorted((cy, h, n, line) for n, rows in enumerate(passes) for cy, h, line in rows)
+    out = []
+    group: list[tuple[float, float, int, str]] = []
+    for item in tagged + [None]:
+        same = (
+            item is not None
+            and group
+            and item[0] - group[0][0] < 0.5 * min(item[1], group[0][1])
+            and all(item[2] != g[2] for g in group)
+        )
+        if group and not same:
+            best = max(group, key=lambda g: (round(score(g[3]), 6), -g[2]))
+            # Dòng chỉ một lần đọc thấy mà các lần khác bỏ qua thường là nhiễu, trừ khi là lần đọc chính.
+            if len(group) > 1 or best[2] == 0 or len(passes) == 2:
+                out.append(best[3])
+            group = []
+        if item is not None:
+            group.append(item)
+    return out
+
+
+async def _run(img_bgr: np.ndarray, progress, scale=DEFAULT_SCALES, invert=None, lang=None) -> str:
     from winrt.windows.globalization import Language
     from winrt.windows.graphics.imaging import BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap
     from winrt.windows.media.ocr import OcrEngine
@@ -112,9 +160,13 @@ async def _run(img_bgr: np.ndarray, progress, scale=DEFAULT_SCALE, invert=None, 
             "Language để thêm tiếng Anh hoặc tiếng Việt."
         )
     max_dim = int(OcrEngine.max_image_dimension)
-    tiles = _tiles(_prepare(img_bgr, invert), max_dim, scale)
-    words = []
-    for i, (tile, y0, k) in enumerate(tiles):
+    scales = (scale,) if isinstance(scale, (int, float)) else tuple(scale)
+    # Ảnh quá rộng bị giới hạn tỉ lệ phóng: các lần đọc trùng nhau thì chỉ đọc một lần.
+    scales = tuple(dict.fromkeys(min(float(k), max_dim / img_bgr.shape[1]) for k in scales))
+    prepared = _prepare(img_bgr, invert)
+    jobs = [(n, tile) for n, k in enumerate(scales) for tile in _tiles(prepared, max_dim, k)]
+    words: list[list] = [[] for _ in scales]
+    for i, (n, (tile, y0, k)) in enumerate(jobs):
         bgra = cv2.cvtColor(tile, cv2.COLOR_BGR2BGRA)
         writer = DataWriter()
         writer.write_bytes(bgra.tobytes())
@@ -129,10 +181,10 @@ async def _run(img_bgr: np.ndarray, progress, scale=DEFAULT_SCALE, invert=None, 
         for line in result.lines:
             for word in line.words:
                 r = word.bounding_rect
-                words.append((r.x / k, y0 + r.y / k, r.width / k, r.height / k, word.text))
+                words[n].append((r.x / k, y0 + r.y / k, r.width / k, r.height / k, word.text))
         if progress:
-            progress(i + 1, len(tiles))
-    return "\n".join(group_words(words))
+            progress(i + 1, len(jobs))
+    return "\n".join(merge_passes([group_rows(w) for w in words]))
 
 
 def ocr_image(img_bgr: np.ndarray, progress=None, **options) -> str:

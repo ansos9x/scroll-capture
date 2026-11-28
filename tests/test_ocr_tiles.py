@@ -37,3 +37,15 @@ def test_nest_chain_clips_children_to_parents():
 
     chain = [(100, 150, 500, 9000), (90, 100, 600, 700), (0, 0, 550, 800)]
     assert nest_chain(chain, 0) == ([(100, 150, 500, 700), (90, 100, 550, 700), (0, 0, 550, 800)], (100, 150, 500, 700))
+
+
+def test_merge_passes_picks_line_matching_column_shape():
+    from scroll_capture.ocr import merge_passes
+
+    good = [(20.0 * i, 12.0, f"LINE {i:04d} value={i}") for i in range(1, 9)]
+    a = list(good)
+    a[2] = (60.0, 12.0, "LINE      value=3")  # mất số
+    b = [(cy + 1, h, line) for cy, h, line in good]
+    b[5] = (121.0, 12.0, "LINE eøe6 value--6")
+    assert merge_passes([a, b]) == [line for _, _, line in good]
+    assert merge_passes([a]) == [line for _, _, line in a]

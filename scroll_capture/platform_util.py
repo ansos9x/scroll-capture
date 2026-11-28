@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import time
 import shutil
 import subprocess
 import sys
@@ -135,6 +136,7 @@ if IS_WIN:
             return [], None
         chain: list[Rect] = []
         scrollable = None
+        start = ctrl
         while ctrl is not None and len(chain) < 40:
             r = ctrl.BoundingRectangle
             chain.append((r.left, r.top, r.right, r.bottom))
@@ -146,7 +148,46 @@ if IS_WIN:
                 except Exception:
                     pass
             ctrl = ctrl.GetParentControl()
+        try:
+            below = _scrollable_below(start, x, y)
+        except Exception:
+            below = []
+        if below:
+            chain = below + chain
+            scrollable = 0
         return chain, scrollable
+
+    def _scrollable_below(ctrl, x: int, y: int, budget: float = 0.12) -> list[Rect]:
+        """Đi xuống cây phần tử theo các khung chứa điểm (x, y) để tìm vùng cuộn dọc mà phép dò
+        theo điểm bỏ sót (vd. phần trống của một khung cuộn trong trang web).
+        Trả về các khung từ vùng cuộn tìm được lên tới ngay dưới ctrl; rỗng nếu không thấy."""
+        import uiautomation as auto
+
+        deadline = time.monotonic() + budget
+        path: list[Rect] = []
+        for _ in range(12):
+            best, best_area = None, None
+            child = ctrl.GetFirstChildControl()
+            seen = 0
+            while child is not None and seen < 200 and time.monotonic() < deadline:
+                seen += 1
+                r = child.BoundingRectangle
+                area = (r.right - r.left) * (r.bottom - r.top)
+                if r.left <= x < r.right and r.top <= y < r.bottom and (best is None or area < best_area):
+                    best, best_area = child, area
+                child = child.GetNextSiblingControl()
+            if best is None:
+                return []
+            r = best.BoundingRectangle
+            path.insert(0, (r.left, r.top, r.right, r.bottom))
+            try:
+                pattern = best.GetPattern(auto.PatternId.ScrollPattern)
+                if pattern is not None and pattern.VerticallyScrollable:
+                    return path
+            except Exception:
+                pass
+            ctrl = best
+        return []
 
     def _hwnd_chain(x: int, y: int, root) -> list[Rect]:
         hwnd = user32.WindowFromPoint(wintypes.POINT(x, y))
@@ -195,7 +236,8 @@ if IS_WIN:
             and c0[0] <= client[0] and c0[1] <= client[1] and c0[2] >= client[2] and c0[3] >= client[3]
         ):
             chain.insert(0, client)
-            if scrollable is not None:
+            # Cửa sổ tự báo cuộn được (cmd.exe): vùng cần chụp là phần nội dung, không gồm thanh tiêu đề.
+            if scrollable:
                 scrollable += 1
         return nest_chain(chain, scrollable)
 
@@ -216,6 +258,9 @@ if IS_WIN:
 
     def move_cursor(x: int, y: int) -> None:
         user32.SetCursorPos(x, y)
+
+    def key_down(vk: int) -> bool:
+        return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
     def cursor_pos() -> tuple[int, int]:
         pt = wintypes.POINT()
@@ -254,6 +299,9 @@ else:
 
     def element_chain_at(x: int, y: int) -> list[Rect]:
         return []
+
+    def key_down(vk: int) -> bool:
+        return False
 
     def send_wheel(notches: int) -> None:
         if shutil.which("xdotool"):
