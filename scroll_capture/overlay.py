@@ -1,6 +1,8 @@
 """Lớp phủ chọn vùng: tự nhận diện cửa sổ/khung dưới con trỏ hoặc kéo để khoanh tay."""
 from __future__ import annotations
 
+import time
+
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QImage, QPainter, QPen, QPixmap, QRegion
@@ -10,6 +12,8 @@ from . import platform_util as pu
 
 MIN_AUTO_W, MIN_AUTO_H = 150, 80
 DRAG_THRESHOLD = 6
+REPROBE_SECONDS = 0.4
+MOVE_PROBE_SECONDS = 0.1
 HINT = (
     "Di chuột: tự nhận diện cửa sổ/khung  •  Nhấp: chọn  •  Kéo: khoanh tay  •  "
     "Lăn chuột: mở rộng/thu hẹp  •  Esc: hủy"
@@ -151,7 +155,7 @@ class RegionSelector(QWidget):
 
     def start(self) -> None:
         self.top_windows = pu.list_top_windows()
-        self.current, self.chain, self._last_pt = None, [], None
+        self.current, self.chain, self._last_pt, self._last_probe = None, [], None, 0.0
         sct = pu.new_screen_grabber()
         try:
             for screen in QGuiApplication.screens():
@@ -184,22 +188,27 @@ class RegionSelector(QWidget):
 
     def _probe(self) -> None:
         ov, pt = self._overlay_at_cursor()
-        if ov is None or pt == self._last_pt or any(o.press is not None for o in self.overlays):
+        if ov is None or any(o.press is not None for o in self.overlays):
             return
-        self._last_pt = pt
-        if self.current and len(self.chain) > 1 and self._inside(self.chain[0], pt) and self.active is ov:
-            return  # vẫn nằm trong phần tử nhỏ nhất đã dò
+        # Dò lại cả khi chuột đứng yên: trình duyệt dựng cây phần tử chậm hơn lần hỏi đầu.
+        now = time.monotonic()
+        if now - self._last_probe < (REPROBE_SECONDS if pt == self._last_pt else MOVE_PROBE_SECONDS):
+            return
+        self._last_pt, self._last_probe = pt, now
         for o in self.overlays:
             pu.set_click_through(int(o.winId()), True)
         try:
-            chain = pu.element_chain_at(*pt)
+            chain, scrollable = pu.probe_at(*pt)
         finally:
             for o in self.overlays:
                 pu.set_click_through(int(o.winId()), False)
         if not chain:
             chain = [r for r in self.top_windows if self._inside(r, pt)][:1]
-        self.chain = self._clean(chain, ov)
-        self.level = self._default_level()
+        chain = self._clean(chain, ov)
+        if chain == self.chain and self.active is ov:
+            return  # giữ nguyên cấp người dùng đã chọn bằng con lăn
+        self.chain = chain
+        self.level = self._default_level(ov.clip(scrollable) if scrollable else None)
         self._set_current(ov)
 
     @staticmethod
@@ -221,7 +230,10 @@ class RegionSelector(QWidget):
             out.pop()
         return out
 
-    def _default_level(self) -> int:
+    def _default_level(self, scrollable=None) -> int:
+        # Ưu tiên vùng cuộn được nhỏ nhất dưới con trỏ (khung console, nội dung trang).
+        if scrollable in self.chain:
+            return self.chain.index(scrollable)
         for i, r in enumerate(self.chain):
             if r[2] - r[0] >= MIN_AUTO_W and r[3] - r[1] >= MIN_AUTO_H:
                 return i

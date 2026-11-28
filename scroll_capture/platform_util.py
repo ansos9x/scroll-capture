@@ -10,18 +10,24 @@ import sys
 IS_WIN = sys.platform == "win32"
 Rect = tuple[int, int, int, int]  # left, top, right, bottom (pixel vật lý)
 
-def nest_chain(chain: list[Rect]) -> list[Rect]:
-    """Cắt mỗi khung theo khung cha (chuỗi đi từ nhỏ nhất đến ngoài cùng)."""
+def nest_chain(chain: list[Rect], mark: int | None = None) -> tuple[list[Rect], Rect | None]:
+    """Cắt mỗi khung theo khung cha (chuỗi đi từ nhỏ nhất đến ngoài cùng).
+
+    Trả về chuỗi đã cắt và khung đã cắt của phần tử thứ `mark` (nếu còn)."""
     out: list[Rect] = []
+    marked = None
     bound = None
-    for r in reversed(chain):
+    for i in range(len(chain) - 1, -1, -1):
+        r = chain[i]
         if bound is not None:
             r = (max(r[0], bound[0]), max(r[1], bound[1]), min(r[2], bound[2]), min(r[3], bound[3]))
             if r[2] <= r[0] or r[3] <= r[1]:
                 continue
         out.append(r)
         bound = r
-    return out[::-1]
+        if i == mark:
+            marked = r
+    return out[::-1], marked
 
 
 if IS_WIN:
@@ -79,9 +85,8 @@ if IS_WIN:
             return None
         return (r.left, r.top, r.right, r.bottom)
 
-    def list_top_windows() -> list[Rect]:
-        """Các cửa sổ đang hiển thị theo thứ tự z (trên cùng trước), bỏ qua tiến trình này."""
-        out: list[Rect] = []
+    def _top_windows() -> list[tuple[int, Rect]]:
+        out: list[tuple[int, Rect]] = []
         me = os.getpid()
 
         @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -90,17 +95,23 @@ if IS_WIN:
                 return True
             if _pid_of(hwnd) == me:
                 return True
+            if user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT:
+                return True  # lớp phủ cho chuột xuyên qua
             cloaked = wintypes.DWORD()
             dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
             if cloaked.value:
                 return True
             r = _window_rect(hwnd, True)
             if r and r[2] - r[0] > 1 and r[3] - r[1] > 1:
-                out.append(r)
+                out.append((hwnd, r))
             return True
 
         user32.EnumWindows(cb, 0)
         return out
+
+    def list_top_windows() -> list[Rect]:
+        """Các cửa sổ đang hiển thị theo thứ tự z (trên cùng trước), bỏ qua tiến trình này."""
+        return [r for _, r in _top_windows()]
 
     def set_click_through(hwnd: int, on: bool) -> None:
         style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
@@ -111,32 +122,36 @@ if IS_WIN:
     def exclude_from_capture(hwnd: int) -> None:
         user32.SetWindowDisplayAffinity(hwnd, 0x11)  # WDA_EXCLUDEFROMCAPTURE
 
-    def _uia_chain(x: int, y: int, root=None) -> list[Rect]:
+    def _uia_chain(x: int, y: int, root) -> tuple[list[Rect], int | None]:
+        """Chuỗi khung UI Automation và vị trí phần tử cuộn dọc được nhỏ nhất."""
         import uiautomation as auto
 
         ctrl = auto.ControlFromPoint(x, y)
+        if ctrl is None or ctrl.ProcessId == os.getpid():
+            return [], None
+        # UI Automation đôi khi trả về phần tử của cửa sổ bị che phía sau.
+        top = ctrl.GetTopLevelControl()
+        if top is None or top.NativeWindowHandle != root:
+            return [], None
         chain: list[Rect] = []
-        me = os.getpid()
-        depth = 0
-        if root and ctrl is not None:
-            # UI Automation đôi khi trả về phần tử của cửa sổ bị che phía sau.
-            top = ctrl.GetTopLevelControl()
-            if top is not None and top.NativeWindowHandle and top.NativeWindowHandle != root:
-                return []
-        while ctrl is not None and depth < 40:
-            if depth == 0 and ctrl.ProcessId == me:
-                return []
+        scrollable = None
+        while ctrl is not None and len(chain) < 40:
             r = ctrl.BoundingRectangle
             chain.append((r.left, r.top, r.right, r.bottom))
+            if scrollable is None:
+                try:
+                    pattern = ctrl.GetPattern(auto.PatternId.ScrollPattern)
+                    if pattern is not None and pattern.VerticallyScrollable:
+                        scrollable = len(chain) - 1
+                except Exception:
+                    pass
             ctrl = ctrl.GetParentControl()
-            depth += 1
-        return chain
+        return chain, scrollable
 
-    def _hwnd_chain(x: int, y: int) -> list[Rect]:
+    def _hwnd_chain(x: int, y: int, root) -> list[Rect]:
         hwnd = user32.WindowFromPoint(wintypes.POINT(x, y))
-        if not hwnd or _pid_of(hwnd) == os.getpid():
+        if not hwnd or user32.GetAncestor(hwnd, GA_ROOT) != root:
             return []
-        root = user32.GetAncestor(hwnd, GA_ROOT)
         chain: list[Rect] = []
         while hwnd:
             r = _window_rect(hwnd, hwnd == root)
@@ -147,33 +162,45 @@ if IS_WIN:
             hwnd = user32.GetAncestor(hwnd, GA_PARENT)
         return chain
 
-    def element_chain_at(x: int, y: int) -> list[Rect]:
-        """Khung của phần tử dưới điểm (x, y), từ nhỏ nhất đến cửa sổ ngoài cùng."""
+    def probe_at(x: int, y: int) -> tuple[list[Rect], Rect | None]:
+        """Khung của phần tử dưới điểm (x, y), từ nhỏ nhất đến cửa sổ ngoài cùng,
+        kèm khung của vùng cuộn dọc nhỏ nhất (nếu ứng dụng cho biết)."""
+        # Cửa sổ trên cùng theo thứ tự z là chuẩn; mọi kết quả khác phải thuộc cửa sổ này.
+        root, root_rect = next(
+            ((h, r) for h, r in _top_windows() if r[0] <= x < r[2] and r[1] <= y < r[3]), (None, None)
+        )
+        if root is None:
+            return [], None
         chain: list[Rect] = []
-        hwnd = user32.WindowFromPoint(wintypes.POINT(x, y))
-        root = user32.GetAncestor(hwnd, GA_ROOT) if hwnd else None
+        scrollable = None
         try:
-            chain = _uia_chain(x, y, root)
+            chain, scrollable = _uia_chain(x, y, root)
         except Exception:
-            chain = []
+            chain, scrollable = [], None
         if not chain:
             try:
-                chain = _hwnd_chain(x, y)
+                chain = _hwnd_chain(x, y, root)
             except Exception:
                 chain = []
-        if chain and root:
-            # Cửa sổ không có phần tử con (vd. cmd.exe): thêm vùng nội dung, bỏ thanh tiêu đề.
-            client = _client_rect(root)
-            c0 = chain[0]
-            if (
-                client
-                and client != c0
-                and client[0] <= x < client[2]
-                and client[1] <= y < client[3]
-                and c0[0] <= client[0] and c0[1] <= client[1] and c0[2] >= client[2] and c0[3] >= client[3]
-            ):
-                chain.insert(0, client)
-        return nest_chain(chain)
+        if not chain:
+            chain = [root_rect]
+        # Cửa sổ không có phần tử con (vd. cmd.exe): thêm vùng nội dung, bỏ thanh tiêu đề.
+        client = _client_rect(root)
+        c0 = chain[0]
+        if (
+            client
+            and client != c0
+            and client[0] <= x < client[2]
+            and client[1] <= y < client[3]
+            and c0[0] <= client[0] and c0[1] <= client[1] and c0[2] >= client[2] and c0[3] >= client[3]
+        ):
+            chain.insert(0, client)
+            if scrollable is not None:
+                scrollable += 1
+        return nest_chain(chain, scrollable)
+
+    def element_chain_at(x: int, y: int) -> list[Rect]:
+        return probe_at(x, y)[0]
 
     def _client_rect(hwnd) -> Rect | None:
         r = wintypes.RECT()
@@ -221,6 +248,9 @@ else:
 
     def exclude_from_capture(hwnd: int) -> None:
         pass
+
+    def probe_at(x: int, y: int) -> tuple[list[Rect], Rect | None]:
+        return [], None
 
     def element_chain_at(x: int, y: int) -> list[Rect]:
         return []

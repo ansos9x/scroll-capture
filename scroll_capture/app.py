@@ -12,8 +12,8 @@ from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QFrame,
     QFileDialog,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __version__, export, ocr
+from . import __version__, export, ocr, theme
 from . import platform_util as pu
 from .overlay import RegionBorder, RegionSelector, np_to_qimage, screen_phys_rect
 from .stitcher import Stitcher
@@ -70,7 +70,10 @@ class TextDialog(QDialog):
         row.addWidget(save_btn)
         row.addStretch(1)
         row.addWidget(close_btn)
+        save_btn.setProperty("kind", "primary")
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(10)
         lay.addWidget(self.edit)
         lay.addLayout(row)
 
@@ -88,7 +91,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"Scroll Capture {__version__}")
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
-        self.resize(460, 620)
+        self.resize(480, 760)
 
         self.region: tuple[int, int, int, int] | None = None  # l, t, r, b vật lý
         self.stitcher = Stitcher()
@@ -111,20 +114,29 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._tick)
         self.ocr_done.connect(self._on_ocr_done)
 
-        self.btn_select = QPushButton("1. Chọn vùng  (Ctrl+Shift+A)")
-        self.btn_follow = QPushButton("2a. Theo dõi khi tôi cuộn  (Ctrl+Shift+S)")
-        self.btn_auto = QPushButton("2b. Tự cuộn chụp hết  (Ctrl+Shift+D)")
-        self.btn_stop = QPushButton("Dừng  (Ctrl+Shift+S)")
+        self.btn_select = QPushButton("Chọn vùng chụp")
+        self.btn_follow = QPushButton("Theo dõi khi tôi cuộn")
+        self.btn_auto = QPushButton("Tự cuộn chụp hết")
+        self.btn_stop = QPushButton("Dừng")
         self.btn_save = QPushButton("Lưu PNG / PDF…")
         self.btn_copy = QPushButton("Sao chép ảnh")
         self.btn_ocr = QPushButton("Trích văn bản (OCR)")
         self.btn_clear = QPushButton("Xóa ảnh")
-        for name, b in (
-            ("btnSelect", self.btn_select), ("btnFollow", self.btn_follow), ("btnAuto", self.btn_auto),
-            ("btnStop", self.btn_stop), ("btnSave", self.btn_save), ("btnCopy", self.btn_copy),
-            ("btnOcr", self.btn_ocr), ("btnClear", self.btn_clear),
+        for name, b, kind, tip in (
+            ("btnSelect", self.btn_select, "primary", "Rê chuột để tự nhận diện cửa sổ/khung, lăn chuột để đổi cấp, hoặc kéo để khoanh tay (Ctrl+Shift+A)"),
+            ("btnFollow", self.btn_follow, "primary", "Bạn tự cuộn, app chụp và nối phần mới (Ctrl+Shift+S)"),
+            ("btnAuto", self.btn_auto, "", "App tự cuộn vùng đã chọn đến hết rồi dừng (Ctrl+Shift+D)"),
+            ("btnStop", self.btn_stop, "danger", "Dừng chụp (Ctrl+Shift+S)"),
+            ("btnSave", self.btn_save, "primary", "Lưu ảnh dài PNG hoặc PDF nhiều trang"),
+            ("btnCopy", self.btn_copy, "", "Sao chép ảnh ghép vào clipboard"),
+            ("btnOcr", self.btn_ocr, "", "Trích văn bản từ ảnh ghép"),
+            ("btnClear", self.btn_clear, "", "Xóa ảnh đang ghép"),
         ):
             b.setObjectName(name)
+            b.setToolTip(tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            if kind:
+                b.setProperty("kind", kind)
         self.btn_select.clicked.connect(self.select_region)
         self.btn_follow.clicked.connect(lambda: self.start("follow"))
         self.btn_auto.clicked.connect(lambda: self.start("auto"))
@@ -134,31 +146,84 @@ class MainWindow(QMainWindow):
         self.btn_ocr.clicked.connect(self.run_ocr)
         self.btn_clear.clicked.connect(self.clear)
 
-        self.status = QLabel()
-        self.status.setObjectName("status")
-        self.status.setWordWrap(True)
-        self.preview = QLabel("Chưa có ảnh")
+        def label(name: str, text: str = "", wrap: bool = True) -> QLabel:
+            w = QLabel(text)
+            w.setObjectName(name)
+            w.setWordWrap(wrap)
+            return w
+
+        def card(*items) -> QFrame:
+            f = QFrame()
+            f.setObjectName("card")
+            v = QVBoxLayout(f)
+            v.setContentsMargins(14, 12, 14, 12)
+            v.setSpacing(8)
+            for it in items:
+                v.addLayout(it) if isinstance(it, QHBoxLayout) else v.addWidget(it)
+            return f
+
+        def row(*widgets, stretch: bool = False) -> QHBoxLayout:
+            h = QHBoxLayout()
+            h.setSpacing(8)
+            for w in widgets:
+                h.addWidget(w, 0 if stretch else 1)
+            if stretch:
+                h.addStretch(1)
+            return h
+
+        self.pill = label("pill", wrap=False)
+        self.region_label = label("meta")
+        self.image_label = label("meta", wrap=False)
+        self.status = label("warn")
+        self.note = label("note")
+        self.preview = QLabel("Chưa có ảnh.\nChọn vùng rồi bắt đầu chụp để xem trước ở đây.")
         self.preview.setObjectName("preview")
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setWidget(self.preview)
+        self.scroll.setMinimumHeight(180)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        grid = QGridLayout()
-        grid.addWidget(self.btn_select, 0, 0, 1, 2)
-        grid.addWidget(self.btn_follow, 1, 0, 1, 2)
-        grid.addWidget(self.btn_auto, 2, 0, 1, 2)
-        grid.addWidget(self.btn_stop, 3, 0, 1, 2)
-        grid.addWidget(self.btn_save, 4, 0)
-        grid.addWidget(self.btn_copy, 4, 1)
-        grid.addWidget(self.btn_ocr, 5, 0)
-        grid.addWidget(self.btn_clear, 5, 1)
+        header = QHBoxLayout()
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        titles.addWidget(label("title", "Scroll Capture", wrap=False))
+        titles.addWidget(label("subtitle", "Chụp và ghép nội dung khi cuộn", wrap=False))
+        header.addLayout(titles, 1)
+        header.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignTop)
+
+        step1 = card(
+            label("stepTitle", "1. Chọn vùng"),
+            self.btn_select,
+            self.region_label,
+        )
+        step2 = card(
+            label("stepTitle", "2. Chụp"),
+            row(self.btn_follow, self.btn_auto),
+            self.btn_stop,
+            label("hint", "Phím tắt: Ctrl+Shift+A chọn vùng  ·  Ctrl+Shift+S bắt đầu/dừng  ·  Ctrl+Shift+D tự cuộn"),
+        )
+        head3 = QHBoxLayout()
+        head3.addWidget(label("stepTitle", "3. Kết quả", wrap=False))
+        head3.addStretch(1)
+        head3.addWidget(self.image_label)
+        step3 = card(head3, self.scroll, row(self.btn_save, self.btn_copy), row(self.btn_ocr, self.btn_clear))
+        step3.layout().setStretchFactor(self.scroll, 1)
+
         root = QWidget()
+        root.setObjectName("root")
         lay = QVBoxLayout(root)
-        lay.addLayout(grid)
+        lay.setContentsMargins(14, 12, 14, 14)
+        lay.setSpacing(10)
+        lay.addLayout(header)
+        lay.addWidget(step1)
+        lay.addWidget(step2)
+        lay.addWidget(step3, 1)
+        lay.addWidget(self.note)
         lay.addWidget(self.status)
-        lay.addWidget(self.scroll, 1)
         self.setCentralWidget(root)
+        self.setMinimumSize(420, 600)
 
         self.hotkey_filter = _HotkeyFilter(self._on_hotkey)
         QApplication.instance().installNativeEventFilter(self.hotkey_filter)
@@ -176,24 +241,36 @@ class MainWindow(QMainWindow):
         self.btn_stop.setEnabled(busy)
         for b in (self.btn_save, self.btn_copy, self.btn_ocr, self.btn_clear):
             b.setEnabled(not busy and has_img)
-        parts = []
         if self.region:
             l, t, r, b = self.region
-            parts.append(f"Vùng: {r - l}×{b - t} tại ({l}, {t})")
+            self.region_label.setText(f"Đã chọn {r - l} × {b - t} px tại ({l}, {t})")
         else:
-            parts.append("Chưa chọn vùng.")
-        parts.append({"idle": "Đang nghỉ", "follow": "ĐANG THEO DÕI CUỘN", "auto": "ĐANG TỰ CUỘN"}[self.mode])
-        if has_img:
-            parts.append(f"Ảnh ghép cao {self.stitcher.height}px, {self.stitcher.frames} khung hình")
+            self.region_label.setText("Chưa chọn vùng.")
+        text, state = {
+            "idle": ("Sẵn sàng", "ready") if self.region else ("Chưa chọn vùng", "idle"),
+            "follow": ("● Đang theo dõi cuộn", "busy"),
+            "auto": ("● Đang tự cuộn", "busy"),
+        }[self.mode]
+        self.pill.setText(text)
+        self.pill.setProperty("state", state)
+        self.pill.style().unpolish(self.pill)
+        self.pill.style().polish(self.pill)
+        self.image_label.setText(
+f"Cao {self.stitcher.height} px  ·  {self.stitcher.frames} khung hình" if has_img else ""
+        )
+        parts = []
         if self.stitcher.gaps:
             parts.append(f"⚠ {len(self.stitcher.gaps)} chỗ cuộn quá nhanh, có thể thiếu nội dung")
         if self.hotkey_failed:
             parts.append("⚠ Một số phím tắt đã bị ứng dụng khác chiếm")
-        if note:
-            parts.append(note)
-        self.status.setText("  •  ".join(parts))
+        self.note.setText(note)
+        self.note.setVisible(bool(note))
+        self.status.setText("\n".join(parts))
+        self.status.setVisible(bool(parts))
 
     def _on_hotkey(self, hid: int) -> None:
+        if QApplication.activeModalWidget() is not None or self.selector.overlays:
+            return  # đang có hộp thoại hoặc đang chọn vùng
         if hid == HK_SELECT and self.mode == "idle":
             self.select_region()
         elif hid == HK_TOGGLE:
@@ -355,10 +432,10 @@ class MainWindow(QMainWindow):
         tail = self.stitcher.tail(PREVIEW_ROWS)
         if tail is None or tail.shape[0] == 0:
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("Chưa có ảnh")
+            self.preview.setText("Chưa có ảnh.\nChọn vùng rồi bắt đầu chụp để xem trước ở đây.")
             return
         pm = QPixmap.fromImage(np_to_qimage(tail))
-        width = max(200, self.scroll.viewport().width() - 8)
+        width = max(200, self.scroll.viewport().width() - 12)
         if pm.width() > width:
             pm = pm.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
         self.preview.setPixmap(pm)
@@ -510,6 +587,9 @@ def main() -> int:
         return selftest(sys.argv[2])
     app = QApplication(sys.argv)
     app.setApplicationName("Scroll Capture")
+    app.setStyle("Fusion")
+    app.setStyleSheet(theme.STYLE)
+    app.setWindowIcon(theme.app_icon())
     win = MainWindow()
     win.show()
     return app.exec()
