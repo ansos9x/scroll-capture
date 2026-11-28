@@ -30,6 +30,32 @@ def _tiles(img_bgr: np.ndarray, max_dim: int) -> list[np.ndarray]:
     return tiles
 
 
+_DIGIT_FIX = str.maketrans({"Ø": "0", "O": "0", "I": "1", "l": "1"})
+
+
+def _fix_token(text: str) -> str:
+    """Số 0 có gạch chéo của font console hay bị đọc thành Ø."""
+    if "Ø" in text and all(c.isdigit() or c in "ØOIl" for c in text):
+        return text.translate(_DIGIT_FIX)
+    return text
+
+
+def group_words(words: list[tuple[float, float, float, float, str]]) -> list[str]:
+    """Gom các từ (x, y, w, h, text) cùng hàng ngang thành một dòng, trái sang phải."""
+    rows: list[list] = []  # [tâm y, chiều cao, [(x, text)]]
+    for x, y, w, h, text in sorted(words, key=lambda t: t[1] + t[3] / 2):
+        cy = y + h / 2
+        if rows and abs(cy - rows[-1][0]) < 0.5 * max(h, rows[-1][1]):
+            row = rows[-1]
+            n = len(row[2])
+            row[0] = (row[0] * n + cy) / (n + 1)
+            row[1] = max(row[1], h)
+            row[2].append((x, text))
+        else:
+            rows.append([cy, h, [(x, text)]])
+    return [" ".join(_fix_token(t) for _, t in sorted(r[2])) for r in rows]
+
+
 async def _run(img_bgr: np.ndarray, progress) -> str:
     from winrt.windows.globalization import Language
     from winrt.windows.graphics.imaging import BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap
@@ -59,7 +85,12 @@ async def _run(img_bgr: np.ndarray, progress) -> str:
             BitmapAlphaMode.IGNORE,
         )
         result = await engine.recognize_async(bitmap)
-        lines.extend(line.text for line in result.lines)
+        words = []
+        for line in result.lines:
+            for word in line.words:
+                r = word.bounding_rect
+                words.append((r.x, r.y, r.width, r.height, word.text))
+        lines.extend(group_words(words))
         if progress:
             progress(i + 1, len(tiles))
     return "\n".join(lines)

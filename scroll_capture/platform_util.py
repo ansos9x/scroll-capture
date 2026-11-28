@@ -10,6 +10,20 @@ import sys
 IS_WIN = sys.platform == "win32"
 Rect = tuple[int, int, int, int]  # left, top, right, bottom (pixel vật lý)
 
+def nest_chain(chain: list[Rect]) -> list[Rect]:
+    """Cắt mỗi khung theo khung cha (chuỗi đi từ nhỏ nhất đến ngoài cùng)."""
+    out: list[Rect] = []
+    bound = None
+    for r in reversed(chain):
+        if bound is not None:
+            r = (max(r[0], bound[0]), max(r[1], bound[1]), min(r[2], bound[2]), min(r[3], bound[3]))
+            if r[2] <= r[0] or r[3] <= r[1]:
+                continue
+        out.append(r)
+        bound = r
+    return out[::-1]
+
+
 if IS_WIN:
     from ctypes import wintypes
 
@@ -20,6 +34,8 @@ if IS_WIN:
     user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
     user32.GetAncestor.restype = wintypes.HWND
     user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.IsIconic.argtypes = [wintypes.HWND]
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
@@ -95,13 +111,18 @@ if IS_WIN:
     def exclude_from_capture(hwnd: int) -> None:
         user32.SetWindowDisplayAffinity(hwnd, 0x11)  # WDA_EXCLUDEFROMCAPTURE
 
-    def _uia_chain(x: int, y: int) -> list[Rect]:
+    def _uia_chain(x: int, y: int, root=None) -> list[Rect]:
         import uiautomation as auto
 
         ctrl = auto.ControlFromPoint(x, y)
         chain: list[Rect] = []
         me = os.getpid()
         depth = 0
+        if root and ctrl is not None:
+            # UI Automation đôi khi trả về phần tử của cửa sổ bị che phía sau.
+            top = ctrl.GetTopLevelControl()
+            if top is not None and top.NativeWindowHandle and top.NativeWindowHandle != root:
+                return []
         while ctrl is not None and depth < 40:
             if depth == 0 and ctrl.ProcessId == me:
                 return []
@@ -129,8 +150,10 @@ if IS_WIN:
     def element_chain_at(x: int, y: int) -> list[Rect]:
         """Khung của phần tử dưới điểm (x, y), từ nhỏ nhất đến cửa sổ ngoài cùng."""
         chain: list[Rect] = []
+        hwnd = user32.WindowFromPoint(wintypes.POINT(x, y))
+        root = user32.GetAncestor(hwnd, GA_ROOT) if hwnd else None
         try:
-            chain = _uia_chain(x, y)
+            chain = _uia_chain(x, y, root)
         except Exception:
             chain = []
         if not chain:
@@ -138,7 +161,21 @@ if IS_WIN:
                 chain = _hwnd_chain(x, y)
             except Exception:
                 chain = []
-        return chain
+        if len(chain) == 1 and root:
+            # Cửa sổ không có phần tử con (vd. cmd.exe): thêm vùng nội dung, bỏ thanh tiêu đề.
+            client = _client_rect(root)
+            if client and client != chain[0] and client[0] <= x < client[2] and client[1] <= y < client[3]:
+                chain.insert(0, client)
+        return nest_chain(chain)
+
+    def _client_rect(hwnd) -> Rect | None:
+        r = wintypes.RECT()
+        pt = wintypes.POINT(0, 0)
+        if not user32.GetClientRect(hwnd, ctypes.byref(r)) or not user32.ClientToScreen(hwnd, ctypes.byref(pt)):
+            return None
+        if r.right <= 0 or r.bottom <= 0:
+            return None
+        return (pt.x, pt.y, pt.x + r.right, pt.y + r.bottom)
 
     def send_wheel(notches: int) -> None:
         user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, ctypes.c_uint32(notches * 120 & 0xFFFFFFFF), 0)
